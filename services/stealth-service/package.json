@@ -1,0 +1,12 @@
+{
+  "name": "@checkout-qa/stealth-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PLACEHOLDER — persona/fingerprint QA testing. Not implemented in the MVP. See README.md.",
+  "type": "module",
+  "scripts": {
+    "build": "echo 'stealth-service is a placeholder — nothing to build' && exit 0",
+    "dev": "echo 'stealth-service is a placeholder — not implemented yet' && exit 0",
+    "test": "echo 'stealth-service is a placeholder — no tests' && exit 0"
+  }
+}

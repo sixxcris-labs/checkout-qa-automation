@@ -1,0 +1,47 @@
+# CI — install, build, lint, and test every workspace.
+#
+# Deliberately simple for the MVP. The next step (tracked in
+# docs/PROGRESS_LOG.md) is to stand the full docker-compose stack up in a
+# separate job and run a Playwright E2E checkout-QA run against a disposable
+# Shopify development store.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    name: build · lint · test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      # Install once at the workspace root — npm workspaces hoists everything.
+      - name: Install dependencies
+        run: npm install
+
+      # Build shared first; every other workspace depends on its compiled types.
+      - name: Build shared package
+        run: npm run build -w packages/shared
+
+      # Build all remaining workspaces.
+      - name: Build all workspaces
+        run: npm run build --workspaces --if-present
+
+      - name: Lint
+        run: npm run lint --workspaces --if-present
+
+      - name: Test
+        run: npm run test --workspaces --if-present

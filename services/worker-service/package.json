@@ -1,0 +1,29 @@
+{
+  "name": "@checkout-qa/worker-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runs Playwright browser automation. Find -> Verify -> Act -> Confirm. Stops before placing orders.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@checkout-qa/shared": "*",
+    "dotenv": "^16.4.5",
+    "ioredis": "^5.4.1",
+    "pino": "^9.5.0",
+    "playwright": "^1.48.2",
+    "undici": "^6.21.0"
+  },
+  "devDependencies": {
+    "pino-pretty": "^11.3.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  }
+}

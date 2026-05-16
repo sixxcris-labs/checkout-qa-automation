@@ -1,0 +1,11 @@
+{
+  "recommendations": [
+    "dbaeumer.vscode-eslint",
+    "esbenp.prettier-vscode",
+    "ms-playwright.playwright",
+    "ms-azuretools.vscode-docker",
+    "bradlc.vscode-tailwindcss",
+    "editorconfig.editorconfig",
+    "prisma.prisma"
+  ]
+}

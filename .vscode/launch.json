@@ -1,0 +1,46 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug: API Gateway",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/services/api-gateway",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "skipFiles": ["<node_internals>/**"],
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Debug: Orchestrator Service",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/services/orchestrator-service",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "skipFiles": ["<node_internals>/**"],
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Debug: Worker Service",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/services/worker-service",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "skipFiles": ["<node_internals>/**"],
+      "console": "integratedTerminal"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Debug: All Services",
+      "configurations": [
+        "Debug: API Gateway",
+        "Debug: Orchestrator Service",
+        "Debug: Worker Service"
+      ],
+      "stopAll": true
+    }
+  ]
+}

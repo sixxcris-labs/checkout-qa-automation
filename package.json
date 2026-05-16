@@ -1,0 +1,41 @@
+{
+  "name": "checkout-qa-automation",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-assisted checkout QA / RPA tool for e-commerce stores. Stops before placing orders.",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "services/*",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,orch,worker,web -c blue,magenta,yellow,green \"npm:dev:api\" \"npm:dev:orch\" \"npm:dev:worker\" \"npm:dev:web\"",
+    "dev:api": "npm run dev -w services/api-gateway",
+    "dev:orch": "npm run dev -w services/orchestrator-service",
+    "dev:worker": "npm run dev -w services/worker-service",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w packages/shared && npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "db:migrate": "node scripts/migrate.mjs up",
+    "db:reset": "node scripts/migrate.mjs reset",
+    "playwright:install": "npx playwright install chromium",
+    "clean": "rimraf \"**/dist\" \"**/node_modules\" --glob"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.14.0",
+    "concurrently": "^9.1.0",
+    "dotenv": "^16.4.5",
+    "eslint": "^9.14.0",
+    "pg": "^8.13.1",
+    "rimraf": "^6.0.1",
+    "typescript": "^5.6.3",
+    "typescript-eslint": "^8.13.0"
+  }
+}
