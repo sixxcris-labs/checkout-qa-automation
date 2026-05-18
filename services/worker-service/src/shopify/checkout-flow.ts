@@ -233,6 +233,29 @@ export async function runShopifyCheckoutFlow(
     }
   }
 
+  // --- 0b. Strip ad/click tracking params from the product URL -----------
+  // Hygienic regardless; also a diagnostic — if the silent add-to-bag
+  // failure goes away, the tracking params were the cause. Bare product
+  // path is kept; meaningful params (e.g. ?variant=) are preserved.
+  if (resolvedProductUrl) {
+    const sanitized = stripTrackingParams(resolvedProductUrl);
+    if (sanitized.removed.length > 0) {
+      emit(
+        ev(
+          "product.url.sanitized",
+          `Stripped ${sanitized.removed.length} tracking param(s) from productUrl.`,
+          "info",
+          {
+            removed: sanitized.removed,
+            before: resolvedProductUrl,
+            after: sanitized.url,
+          },
+        ),
+      );
+      resolvedProductUrl = sanitized.url;
+    }
+  }
+
   // --- 1. Navigate to the product / store --------------------------------
   profiler?.mark("product.nav");
   const startUrl = withCacheBust(resolvedProductUrl ?? input.storeUrl);
@@ -1174,6 +1197,44 @@ function sameOriginAndPath(a: string, b: string): boolean {
     return ua.origin === ub.origin && ua.pathname === ub.pathname;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Ad/click tracking params that ride along on shared product links. They are
+ * never required to render the product and Nike in particular treats some of
+ * them (e.g. `dplnk`, `nikemt`) as deep-link/marketing hints that can change
+ * behaviour. Stripping them is hygienic and isolates whether they caused a
+ * silent add-to-bag failure. Everything else (e.g. Shopify `?variant=`) is
+ * preserved.
+ */
+const TRACKING_PARAMS: readonly string[] = [
+  'gclid',
+  'gbraid',
+  'gclsrc',
+  'gad_source',
+  'gad_campaignid',
+  'dplnk',
+  'cp',
+  'nikemt',
+  '_cb',
+  '_gl',
+  '_gs',
+];
+
+function stripTrackingParams(url: string): { url: string; removed: string[] } {
+  try {
+    const u = new URL(url);
+    const removed: string[] = [];
+    for (const key of TRACKING_PARAMS) {
+      if (u.searchParams.has(key)) {
+        u.searchParams.delete(key);
+        removed.push(key);
+      }
+    }
+    return { url: u.toString(), removed };
+  } catch {
+    return { url, removed: [] };
   }
 }
 

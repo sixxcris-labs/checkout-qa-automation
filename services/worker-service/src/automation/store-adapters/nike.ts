@@ -81,6 +81,16 @@ const NIKE_CART_EMPTY: readonly string[] = [
   'text=/Looks like your bag is empty/i',
 ];
 
+/**
+ * Em/en-dash empty state: Nike renders the order-summary "Subtotal" row with
+ * a dash instead of a price when the bag is empty. Detected as a heuristic
+ * empty signal in addition to the explicit NIKE_CART_EMPTY text.
+ */
+const NIKE_EMPTY_SUBTOTAL_DASH: readonly string[] = [
+  'text=/Subtotal\\s*[—–]\\s*$/i',
+  ':is([data-testid*="summary" i],[class*="summary" i]):has-text("Subtotal"):has-text("—")',
+];
+
 /** Real-line-item markers on `/cart`. */
 const NIKE_CART_LINE_ITEM: readonly string[] = [
   '[data-testid*="cart-item" i]',
@@ -280,6 +290,38 @@ async function firstVisibleIn(
   return null;
 }
 
+/**
+ * Decide whether the Nike bag is *empty* (add-to-bag did not persist), using
+ * three signals in increasing cost:
+ *   1. an explicit NIKE_CART_EMPTY text marker;
+ *   2. an order-summary "Subtotal" row paired with an em/en-dash instead of a
+ *      price (NIKE_EMPTY_SUBTOTAL_DASH);
+ *   3. on a `/cart` URL: no `li:has(a[href*="/t/"])`-style line item after a
+ *      1s settle.
+ * A positive result is definitive — the caller returns
+ * `nike_add_to_bag_empty_after_probe` rather than the vaguer
+ * `nike_add_to_bag_unconfirmed`.
+ */
+async function nikeDetectEmptyBag(
+  page: Page,
+): Promise<{ empty: boolean; reason?: string }> {
+  const marker = await firstVisibleIn(page, NIKE_CART_EMPTY);
+  if (marker) return { empty: true, reason: `empty_marker:${marker.selector}` };
+
+  const subtotalDash = await firstVisibleIn(page, NIKE_EMPTY_SUBTOTAL_DASH);
+  if (subtotalDash) {
+    return { empty: true, reason: `subtotal_dash:${subtotalDash.selector}` };
+  }
+
+  if (page.url().includes('/cart')) {
+    await new Promise((r) => setTimeout(r, 1_000));
+    const line = await firstVisibleIn(page, NIKE_CART_LINE_ITEM);
+    if (!line) return { empty: true, reason: 'no_line_items_on_cart' };
+  }
+
+  return { empty: false };
+}
+
 /** Every selector in the list that is currently visible (for diagnostics). */
 async function listVisibleSelectors(
   page: Page,
@@ -383,8 +425,11 @@ async function captureNikeConfirmDebug(
  * /cart|/checkout URL. Only if none appear and we still see checkout text do
  * we report `checkout_text_only` (uncertain) with a debug capture.
  *
- * This function NEVER clicks anything — it only observes. The Place
- * Order / Submit Payment guardrail is upheld here by construction.
+ * The passive poll only observes. If it is inconclusive, the active probe
+ * opens the bag via the header bag link ONLY (never checkout/submit) and,
+ * on failure, navigates back to the pre-probe product page so the runner's
+ * adaptive retry is unaffected. The Place Order / Submit Payment guardrail
+ * is upheld here by construction.
  */
 async function nikeConfirmAddToCart(
   page: Page,
@@ -414,6 +459,27 @@ async function nikeConfirmAddToCart(
     );
     return { success: true, signals: ['nike_url'] };
   }
+
+  // The active probe may navigate (clicking the bag link → /cart). On any
+  // probe FAILURE we navigate back to this pre-probe product page so the
+  // runner's adaptive retry can re-click Add to Bag and the follow-up
+  // confirmAddToCart does not false-positive on the /cart URL. Success
+  // returns deliberately do NOT restore — the runner proceeds to checkout.
+  const preProbeUrl = url;
+  const restorePreProbeUrl = async (): Promise<void> => {
+    if (page.url() === preProbeUrl) return;
+    emit(
+      ev(
+        'nike.cart.probe.restore_url',
+        'Probe navigated away — returning to the product page so adaptive retry is unaffected.',
+        'info',
+        { from: page.url(), to: preProbeUrl },
+      ),
+    );
+    await page
+      .goto(preProbeUrl, { waitUntil: 'domcontentloaded' })
+      .catch(() => undefined);
+  };
 
   const before = previousCartCount ?? 0;
   const deadline = Date.now() + 4_000;
@@ -618,16 +684,17 @@ async function nikeConfirmAddToCart(
     // Post-probe checks, in order. First hit wins.
 
     // (a) Empty bag — definitive failure (don't proceed to checkout).
-    const empty = await firstVisibleIn(page, NIKE_CART_EMPTY);
-    if (empty) {
+    const emptyState = await nikeDetectEmptyBag(page);
+    if (emptyState.empty) {
       emit(
         ev(
           'nike.cart.probe.empty',
           'Nike bag is empty after probe — add-to-bag did not persist.',
           'error',
-          { selector: empty.selector, url: page.url() },
+          { reason: emptyState.reason, url: page.url() },
         ),
       );
+      await restorePreProbeUrl();
       return { success: false, signals: ['nike_add_to_bag_empty_after_probe'] };
     }
 
@@ -680,6 +747,25 @@ async function nikeConfirmAddToCart(
 
   // No strong signal after polling AND probe. Capture diagnostics and report
   // the precise terminal state (Change 2).
+
+  // If the bag is now detectably empty (explicit marker, Subtotal em-dash,
+  // or no /cart line items), that's a precise failure — prefer it over the
+  // vaguer "unconfirmed".
+  const terminalEmpty = await nikeDetectEmptyBag(page);
+  if (terminalEmpty.empty) {
+    await captureNikeConfirmDebug(page, emit, 'empty', before);
+    emit(
+      ev(
+        'nike.cart.confirm.empty',
+        'Nike bag confirmed empty — add-to-bag did not persist.',
+        'error',
+        { url, reason: terminalEmpty.reason, probeRan, probeReason },
+      ),
+    );
+    await restorePreProbeUrl();
+    return { success: false, signals: ['nike_add_to_bag_empty_after_probe'] };
+  }
+
   if (sawCheckoutText || sawDrawer) {
     await captureNikeConfirmDebug(page, emit, 'checkout_text_only', before);
     emit(
@@ -690,6 +776,7 @@ async function nikeConfirmAddToCart(
         { url, signal: 'nike_add_to_bag_unconfirmed', sawDrawer, probeRan, probeReason },
       ),
     );
+    await restorePreProbeUrl();
     return {
       success: false,
       // `checkout_text_only` retained as a secondary signal only when that
@@ -708,6 +795,7 @@ async function nikeConfirmAddToCart(
       probeReason,
     }),
   );
+  await restorePreProbeUrl();
   return { success: false, signals: ['nike_add_to_bag_unconfirmed'] };
 }
 
@@ -884,6 +972,34 @@ function normalizeSize(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+/**
+ * Nike size labels use a dual-gender format: "M 9 / W 10.5".
+ * After normalization that becomes "m 9 / w 10 5". A plain equality check
+ * against the user-requested size (e.g. "9") will never match.
+ *
+ * Strategy:
+ *   1. Exact whole-label match (fast path, handles simple stores).
+ *   2. Token match: split label by whitespace / slash and check whether the
+ *      requested size (as a single token, e.g. "9") is present. This correctly
+ *      picks "m 9 / w 10 5" for request "9" without false-positiving on
+ *      size 10 or size 5.
+ *   3. Multi-token (e.g. "10 5" for 10.5): substring check on the full label.
+ *
+ * Exported so the unit-test suite can verify the matching logic directly
+ * without spinning up a Playwright browser.
+ */
+export function nikeTokenSizeMatch(labelNorm: string, sizeNorm: string): boolean {
+  if (labelNorm === sizeNorm) return true;
+  const labelTokens = labelNorm.split(/[\s/]+/).filter(Boolean);
+  const sizeTokens = sizeNorm.split(/[\s/]+/).filter(Boolean);
+  if (sizeTokens.length === 1) {
+    // Single token e.g. "9" — must be an exact token in the label.
+    return labelTokens.includes(sizeTokens[0] as string);
+  }
+  // Multi-token e.g. "10 5" (for 10.5) — must appear as a contiguous substring.
+  return labelNorm.includes(sizeNorm);
+}
+
 /** Escape a value for use inside an `[id="..."]` attribute selector. */
 function attrEscape(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -948,16 +1064,27 @@ async function nikeSelectVariant(
   if (requested.length > 0) {
     for (const req of requested) {
       const rn = normalizeSize(req);
-      // 1) exact visible-label match first
-      chosen = selectable.find((o) => o.text && normalizeSize(o.text) === rn);
+      // 1) Exact whole-label match.
+      chosen = selectable.find((o) => o.text != null && normalizeSize(o.text) === rn);
       if (chosen) {
-        method = 'label';
+        method = 'label_exact';
         break;
       }
-      // 2) then input value
-      chosen = selectable.find((o) => o.value && normalizeSize(o.value) === rn);
+      // 2) Exact input-value match.
+      chosen = selectable.find((o) => o.value != null && normalizeSize(o.value) === rn);
       if (chosen) {
-        method = 'value';
+        method = 'value_exact';
+        break;
+      }
+      // 3) Token / dual-gender match: "9" hits "M 9 / W 10.5" (→ "m 9 / w 10 5").
+      chosen = selectable.find((o) => o.text != null && nikeTokenSizeMatch(normalizeSize(o.text), rn));
+      if (chosen) {
+        method = 'label_token';
+        break;
+      }
+      chosen = selectable.find((o) => o.value != null && nikeTokenSizeMatch(normalizeSize(o.value), rn));
+      if (chosen) {
+        method = 'value_token';
         break;
       }
     }

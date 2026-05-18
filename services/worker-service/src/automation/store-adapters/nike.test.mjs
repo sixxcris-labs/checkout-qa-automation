@@ -133,6 +133,7 @@ const SEL = {
   bagCount: 'a[href*="/cart"][aria-label*="item" i]',
   cartLineItem: '[data-testid*="cart-item" i]',
   cartEmpty: 'text=/There are no items in your bag/i',
+  subtotalDash: 'text=/Subtotal\\s*[—–]\\s*$/i',
 };
 
 test('isNikeStore matches nike.com hosts', () => {
@@ -217,4 +218,39 @@ test('nikeAdapter.confirmAddToCart still returns nike_add_to_bag_error_modal whe
   assert.ok(events.some((e) => e.step === 'nike.cart.confirm.error_modal'));
   // Probe must NOT have run — the modal path returns first.
   assert.ok(!events.some((e) => e.step === 'nike.cart.probe.start'));
+});
+
+test('nikeAdapter.confirmAddToCart detects empty bag via Subtotal em-dash', async () => {
+  const page = new FakePage(PRODUCT_URL);
+  page.setSelectorVisible(SEL.checkoutText, true);
+  page.setSelectorVisible(SEL.bagLink, true);
+  // Probing the bag reveals a Subtotal row with an em-dash instead of a price.
+  page.onClick(SEL.bagLink, (p) => p.setSelectorVisible(SEL.subtotalDash, true));
+  const { events, emit } = collectEvents();
+
+  const result = await nikeAdapter.confirmAddToCart(page, emit, null);
+
+  assert.equal(result.success, false);
+  assert.ok(result.signals.includes('nike_add_to_bag_empty_after_probe'));
+  assert.ok(!result.signals.includes('nike_add_to_bag_unconfirmed'));
+  assert.ok(events.some((e) => e.step === 'nike.cart.probe.empty'));
+});
+
+test('nikeAdapter.confirmAddToCart restores the product URL after a probe that navigated', async () => {
+  const page = new FakePage(PRODUCT_URL);
+  page.setSelectorVisible(SEL.checkoutText, true);
+  page.setSelectorVisible(SEL.bagLink, true);
+  // Probe click navigates to /cart, but the bag has no line items.
+  page.onClick(SEL.bagLink, (p) => {
+    p.currentUrl = 'https://www.nike.com/cart';
+  });
+  const { events, emit } = collectEvents();
+
+  const result = await nikeAdapter.confirmAddToCart(page, emit, null);
+
+  assert.equal(result.success, false);
+  assert.ok(result.signals.includes('nike_add_to_bag_empty_after_probe'));
+  // Non-destructive: page returned to the product URL for adaptive retry.
+  assert.ok(events.some((e) => e.step === 'nike.cart.probe.restore_url'));
+  assert.equal(page.url(), PRODUCT_URL);
 });
