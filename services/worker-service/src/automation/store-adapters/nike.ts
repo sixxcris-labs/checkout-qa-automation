@@ -33,15 +33,33 @@ import type {
 
 /** Bag/cart drawer or modal scopes. */
 const NIKE_BAG_SCOPES: readonly string[] = [
+  // Nike-specific drawer test-IDs (most specific first).
+  '[data-testid="cart-drawer"]',
+  '[data-testid="bag-drawer"]',
+  '[data-testid*="cart-panel" i]',
+  '[data-testid*="bag-panel" i]',
+  // Generic test-id fallbacks.
   '[data-testid*="cart" i]',
   '[data-testid*="bag" i]',
+  // ARIA roles / labels.
   '[aria-label*="cart" i][role="dialog"]',
   '[aria-label*="bag" i][role="dialog"]',
   '[role="dialog"]:has-text("Bag")',
   '[role="dialog"]:has-text("Cart")',
   '[role="dialog"]:has-text("Checkout")',
+  // Section/aside panels (Nike uses side-panel patterns).
   'aside:has-text("Checkout")',
+  'section[aria-label*="bag" i]',
+  'section[aria-label*="cart" i]',
+  'aside[aria-label*="bag" i]',
+  // Class-based fallbacks.
   '[class*="Bag" i]:has-text("Checkout")',
+  '[class*="cart-notification" i]',
+  '[class*="mini-cart" i]',
+  '[class*="cartSlider" i]',
+  '[class*="bag-drawer" i]',
+  '.cart-drawer',
+  '#CartDrawer',
 ];
 
 /** Checkout-button selectors scoped inside a drawer or the /cart page. */
@@ -67,8 +85,17 @@ const NIKE_BAG_ITEM_SIGNALS: readonly string[] = [
 
 /** Bag-count badge selectors (disjoint from the Shopify CART_COUNT list). */
 const NIKE_BAG_COUNT: readonly string[] = [
+  // Link-based (older Nike nav).
   'a[href*="/cart"][aria-label*="item" i]',
   'a[href*="/cart"] [data-testid*="badge" i]',
+  // Button-based (modern Nike nav — bag icon opens mini-cart panel).
+  '[data-testid="checkout-nav-bag-button"]',
+  '[data-testid*="bag-count" i]',
+  '[data-testid*="cart-count" i]',
+  'button[aria-label*="item" i]',
+  'button[aria-label*="bag" i][aria-label*="item" i]',
+  '[aria-label*="cart" i][aria-label*="item" i]',
+  // Span / badge inside bag-link.
   '[data-testid="bag-link"] span',
   'button[aria-label*="bag" i] span',
   '[aria-label*="item" i][aria-label*="bag" i]',
@@ -94,18 +121,37 @@ const NIKE_EMPTY_SUBTOTAL_DASH: readonly string[] = [
 /** Real-line-item markers on `/cart`. */
 const NIKE_CART_LINE_ITEM: readonly string[] = [
   '[data-testid*="cart-item" i]',
+  '[data-testid*="bag-item" i]',
   '[data-automation-id*="cart-item" i]',
+  '[data-automation-id*="bag-item" i]',
   'li:has(a[href*="/t/"])',
   '[class*="item-card" i]:has-text("Size")',
+  '[class*="cart-item" i]:has-text("Size")',
+  '[class*="bag-item" i]:has-text("Size")',
+  '[class*="product-card" i]:has-text("Size")',
 ];
 
-/** Header bag/cart entry points used by the active probe (Change 1). */
+/** Header bag/cart entry points used by the active probe. */
 const NIKE_BAG_LINK: readonly string[] = [
+  // Modern Nike nav: button that opens the mini-cart side panel.
+  '[data-testid="checkout-nav-bag-button"]',
+  '[data-testid*="bag-button" i]',
+  // Link-based bag icon variants.
   'a[href$="/cart"]',
+  'a[href="/cart"]',
+  'nav a[href*="/cart"]',
+  'header a[href*="/cart"]',
   'a[href*="/cart"][aria-label*="bag" i]',
   'a[href*="/cart"][aria-label*="cart" i]',
+  'a[href*="/cart"][aria-label*="item" i]',
+  // Button-based bag icon variants.
   'button[aria-label*="bag" i]',
+  'button[aria-label*="cart" i]',
+  'button[aria-label*="item" i]',
+  // Generic test-id / class fallbacks.
   '[data-testid="bag-link"]',
+  '[data-qa="bag"]',
+  '[class*="bag-icon" i]',
 ];
 
 /** Bot-wall / throttle markers Nike serves under load or to automation. */
@@ -125,6 +171,16 @@ const NIKE_ADDED_CONFIRMATION: readonly string[] = [
   'text=/Item added/i',
   '[data-testid*="added-to" i]',
   '[aria-label*="Added to Bag" i]',
+  // Toast / notification panel selectors.
+  '[data-testid*="notification" i]:has-text(/added/i)',
+  '[data-testid="notification-banner"]',
+  '[role="status"]:has-text(/added/i)',
+  '[role="alert"]:has-text(/added/i)',
+  '[aria-live="polite"]:has-text(/added/i)',
+  '[aria-live="assertive"]:has-text(/added/i)',
+  '[class*="toast" i]:has-text(/added/i)',
+  '[class*="notification" i]:has-text(/added/i)',
+  '[class*="snackbar" i]:has-text(/added/i)',
 ];
 
 /** Product-title element rendered INSIDE a bag drawer / mini-cart. */
@@ -314,7 +370,7 @@ async function nikeDetectEmptyBag(
   }
 
   if (page.url().includes('/cart')) {
-    await new Promise((r) => setTimeout(r, 1_000));
+    await new Promise((r) => setTimeout(r, 2_000));
     const line = await firstVisibleIn(page, NIKE_CART_LINE_ITEM);
     if (!line) return { empty: true, reason: 'no_line_items_on_cart' };
   }
@@ -482,7 +538,12 @@ async function nikeConfirmAddToCart(
   };
 
   const before = previousCartCount ?? 0;
-  const deadline = Date.now() + 4_000;
+  // 400ms settle: Nike's mini-cart drawer animates in (~300ms) and the bag-count
+  // badge updates asynchronously after the add-to-bag response. Checking before
+  // this window produces false "no signal" results.
+  await new Promise((r) => setTimeout(r, 400));
+
+  const deadline = Date.now() + 6_000;
   let sawCheckoutText = false;
   let sawDrawer = false;
 
@@ -645,7 +706,9 @@ async function nikeConfirmAddToCart(
       // Bounded race: a /cart URL OR a bag scope becoming visible, else
       // timeout. The URL is polled (not page.waitForURL) so the wait stays
       // bounded and does not depend on a navigation event firing.
-      const raceDeadline = Date.now() + 3_000;
+      // 4s (up from 3s): Nike's side-panel animation and SPA navigation both
+      // need extra time on first product visit.
+      const raceDeadline = Date.now() + 4_000;
       let raced = false;
       while (Date.now() < raceDeadline) {
         if (page.url().includes('/cart')) {
@@ -698,7 +761,18 @@ async function nikeConfirmAddToCart(
       return { success: false, signals: ['nike_add_to_bag_empty_after_probe'] };
     }
 
-    // (b) Drawer with real content.
+    // (b) "Added to Bag" toast / notification that appeared post-probe.
+    const probedToast = await firstVisibleIn(page, NIKE_ADDED_CONFIRMATION);
+    if (probedToast) {
+      emit(
+        ev('nike.cart.probe.added_toast', 'Probe found an added-to-bag notification.', 'info', {
+          selector: probedToast.selector,
+        }),
+      );
+      return { success: true, signals: ['nike_probed_added_toast'] };
+    }
+
+    // (c) Drawer with real content.
     const probedDrawer = await firstVisibleIn(page, NIKE_BAG_SCOPES);
     if (probedDrawer) {
       const content = await firstVisibleIn(probedDrawer.locator, NIKE_DRAWER_CONTENT);
@@ -715,7 +789,7 @@ async function nikeConfirmAddToCart(
       }
     }
 
-    // (c) Page-level cart line item.
+    // (d) Page-level cart line item.
     const probedLine = await firstVisibleIn(page, NIKE_CART_LINE_ITEM);
     if (probedLine) {
       emit(
@@ -726,7 +800,7 @@ async function nikeConfirmAddToCart(
       return { success: true, signals: ['nike_probed_cart_line'] };
     }
 
-    // (d) Bag-count delta.
+    // (e) Bag-count delta.
     const probedCount = await nikeReadCartCount(page).catch(() => null);
     if (probedCount !== null && probedCount > before) {
       emit(

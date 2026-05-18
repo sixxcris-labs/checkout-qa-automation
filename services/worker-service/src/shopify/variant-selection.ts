@@ -424,6 +424,9 @@ async function clickMatchingOption(
       continue;
     }
     if (await unavailable(option)) continue;
+    // Scroll the option into view — on Kith / Supreme product pages the size
+    // grid can be below the fold, and off-viewport clicks are silently dropped.
+    await option.scrollIntoViewIfNeeded().catch(() => undefined);
     await trackedLocatorClick(page, option, {
       recorder: clickMetrics,
       purpose: 'variant_select',
@@ -658,13 +661,14 @@ export async function ensureAvailableVariant(
 
   // Fast path: if ATC is already enabled there is no variant selector to wait
   // for (single-SKU stores like Supreme). Skip the option-grid wait entirely.
-  // For stores where ATC starts disabled, allow 1.5 s for the grid to hydrate
-  // before the autoAvailable search loop takes over.
+  // For stores where ATC starts disabled, allow up to 10 s for the grid to
+  // hydrate — Supreme rebuilds the DOM post-DOMContentLoaded (SPA), and Kith
+  // renders variants late on first paint. 1.5 s was insufficient for both.
   const atcReady = await addToCartEnabled(page);
   if (atcReady) {
     emit(ev('variant.select.fast_path', 'Add to Cart already enabled; skipping variant option wait.', 'info'));
   } else {
-    await waitForVariantOptions(page, emit, 1_500);
+    await waitForVariantOptions(page, emit, 10_000);
   }
 
   if (input.variantMode !== 'override') {
@@ -803,6 +807,17 @@ export async function waitForAddToCartReady(
     } else if (!(await atc.isEnabled().catch(() => false))) {
       lastReason = 'add-to-cart-disabled';
     } else {
+      // Scroll the button into view before the bounding-box / coverage check.
+      // If the ATC button is below the fold (common on Kith and Nike product
+      // pages with long descriptions), the sticky header sitting at y=0 is
+      // returned as the covering element — a false positive. Scrolling first
+      // ensures elementFromPoint reflects the viewport-accurate top element.
+      await atc.scrollIntoViewIfNeeded().catch(() => undefined);
+      emit(
+        ev('add_to_cart.ready.scrolled', 'Scrolled Add to Cart button into view.', 'info', {
+          durationMs: Date.now() - start,
+        }),
+      );
       const box = await atc.boundingBox().catch(() => null);
       if (!box || box.width === 0 || box.height === 0) {
         lastReason = 'add-to-cart-has-no-box';
@@ -812,6 +827,17 @@ export async function waitForAddToCartReady(
         const covering = await getElementCoveringTarget(page, atc).catch(() => null);
         if (covering) {
           lastReason = `add-to-cart-covered-by-${covering.tagName.toLowerCase()}`;
+          // Emit covering element details so logs name exactly what's on top.
+          emit(
+            ev('add_to_cart.ready.covered', 'Add to Cart button is covered by another element.', 'warn', {
+              coveringTag: covering.tagName,
+              coveringId: covering.id,
+              coveringClass: covering.className?.slice(0, 120) ?? null,
+              coveringRole: covering.role,
+              coveringText: covering.textContent?.trim().slice(0, 80) ?? null,
+              coveringAriaLabel: covering.ariaLabel,
+            }),
+          );
         } else {
           emit(
             ev('add_to_cart.ready.ok', 'Add to Cart is fully clickable.', 'info', {
