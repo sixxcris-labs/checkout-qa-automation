@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { nikeAdapter, isNikeStore } from '../../../dist/automation/store-adapters/nike.js';
+
+/**
+ * Mirrors the FakePage/FakeLocator/collectEvents style of
+ * automation/resilient-fill.test.mjs (the spec referenced
+ * shopify/adaptive-checkout.test.mjs, which does not exist in this repo).
+ *
+ * Visibility is keyed by the EXACT selector string nike.ts uses, since the
+ * mock does not implement CSS semantics. A click can mutate visibility/url
+ * via a registered effect, modelling Nike opening the bag.
+ */
+class FakeLocator {
+  constructor(page, selector, opts = {}) {
+    this.page = page;
+    this.selector = selector;
+    this._filter = opts.filter ?? null; // RegExp when created via .filter()
+    this._modalPart = opts.modalPart ?? null;
+  }
+
+  first() {
+    return this;
+  }
+
+  filter({ hasText }) {
+    return new FakeLocator(this.page, this.selector, { filter: hasText });
+  }
+
+  locator(sub) {
+    // Child of the matched error-modal locator → resolve modal sub-parts.
+    if (this._filter && this.page.modal && this._filter.test(this.page.modal.text)) {
+      return new FakeLocator(this.page, sub, { modalPart: sub });
+    }
+    return new FakeLocator(this.page, sub);
+  }
+
+  async isVisible() {
+    if (this._filter) {
+      return Boolean(this.page.modal && this._filter.test(this.page.modal.text));
+    }
+    return this.page.visible.has(this.selector);
+  }
+
+  async textContent() {
+    if (this._modalPart) {
+      if (/h1|h2|h3|header|title/i.test(this._modalPart)) {
+        return this.page.modal?.title ?? 'Error';
+      }
+      return this.page.modal?.text ?? null;
+    }
+    if (this._filter) {
+      if (this.page.modal && this._filter.test(this.page.modal.text)) {
+        return this.page.modal.text;
+      }
+      throw new Error('filtered element not found');
+    }
+    return this.page.text.get(this.selector) ?? null;
+  }
+
+  async allTextContents() {
+    if (this._modalPart === 'button') return this.page.modal?.buttons ?? [];
+    return [];
+  }
+
+  async getAttribute(name) {
+    return this.page.attrs.get(`${this.selector}@@${name}`) ?? null;
+  }
+
+  async waitFor() {
+    if (!this.page.visible.has(this.selector)) {
+      throw new Error(`not attached: ${this.selector}`);
+    }
+  }
+
+  async scrollIntoViewIfNeeded() {}
+
+  async click() {
+    const effect = this.page.clickEffects.get(this.selector);
+    if (effect) effect(this.page);
+  }
+}
+
+class FakePage {
+  constructor(url) {
+    this.currentUrl = url;
+    this.visible = new Set();
+    this.text = new Map();
+    this.attrs = new Map();
+    this.clickEffects = new Map();
+    this.modal = null; // { text, title, buttons }
+  }
+
+  url() {
+    return this.currentUrl;
+  }
+
+  locator(selector) {
+    return new FakeLocator(this, selector);
+  }
+
+  async goto(url) {
+    this.currentUrl = url;
+  }
+
+  // --- test helpers ---
+  setSelectorVisible(selector, visible, text) {
+    if (visible) {
+      this.visible.add(selector);
+      if (text !== undefined) this.text.set(selector, text);
+    } else {
+      this.visible.delete(selector);
+    }
+  }
+
+  onClick(selector, effect) {
+    this.clickEffects.set(selector, effect);
+  }
+}
+
+function collectEvents() {
+  const events = [];
+  return { events, emit: (event) => events.push(event) };
+}
+
+const PRODUCT_URL = 'https://www.nike.com/t/air-zoom-pegasus/ABC123-001';
+
+// Exact selector strings copied from nike.ts (not exported there).
+const SEL = {
+  checkoutText: 'text=/Checkout/i',
+  bagLink: 'a[href$="/cart"]',
+  bagCount: 'a[href*="/cart"][aria-label*="item" i]',
+  cartLineItem: '[data-testid*="cart-item" i]',
+  cartEmpty: 'text=/There are no items in your bag/i',
+};
+
+test('isNikeStore matches nike.com hosts', () => {
+  assert.equal(isNikeStore('https://www.nike.com/'), true);
+  assert.equal(isNikeStore('https://nike.com/t/foo'), true);
+  assert.equal(isNikeStore('https://store.nike.com/'), true);
+  assert.equal(isNikeStore('https://example.com'), false);
+});
+
+test('nikeAdapter.confirmAddToCart returns success on bag count delta', async () => {
+  const page = new FakePage(PRODUCT_URL);
+  page.setSelectorVisible(SEL.bagCount, true, '1');
+  const { events, emit } = collectEvents();
+
+  const result = await nikeAdapter.confirmAddToCart(page, emit, 0);
+
+  assert.equal(result.success, true);
+  assert.ok(result.signals.includes('cart_count_changed'));
+  assert.ok(events.some((e) => e.step === 'nike.cart.confirm.bag_count'));
+});
+
+test('nikeAdapter.confirmAddToCart rejects bare "Checkout" header text and then probes', async () => {
+  const page = new FakePage(PRODUCT_URL);
+  page.setSelectorVisible(SEL.checkoutText, true);
+  page.setSelectorVisible(SEL.bagLink, true);
+  page.onClick(SEL.bagLink, (p) => p.setSelectorVisible(SEL.cartLineItem, true));
+  const { events, emit } = collectEvents();
+
+  const result = await nikeAdapter.confirmAddToCart(page, emit, null);
+
+  assert.equal(result.success, true);
+  assert.ok(result.signals.includes('nike_probed_cart_line'));
+  const startIdx = events.findIndex((e) => e.step === 'nike.cart.probe.start');
+  const lineIdx = events.findIndex((e) => e.step === 'nike.cart.probe.line_item_found');
+  assert.ok(startIdx !== -1 && lineIdx !== -1 && startIdx < lineIdx);
+});
+
+test('nikeAdapter.confirmAddToCart returns nike_add_to_bag_empty_after_probe when probe reveals empty bag', async () => {
+  const page = new FakePage(PRODUCT_URL);
+  page.setSelectorVisible(SEL.checkoutText, true);
+  page.setSelectorVisible(SEL.bagLink, true);
+  page.onClick(SEL.bagLink, (p) => p.setSelectorVisible(SEL.cartEmpty, true));
+  const { events, emit } = collectEvents();
+
+  const result = await nikeAdapter.confirmAddToCart(page, emit, null);
+
+  assert.equal(result.success, false);
+  assert.ok(result.signals.includes('nike_add_to_bag_empty_after_probe'));
+  assert.ok(events.some((e) => e.step === 'nike.cart.probe.empty'));
+});
+
+test('nikeAdapter.confirmAddToCart returns nike_add_to_bag_unconfirmed when probe finds nothing', async () => {
+  const page = new FakePage(PRODUCT_URL);
+  page.setSelectorVisible(SEL.checkoutText, true);
+  page.setSelectorVisible(SEL.bagLink, true);
+  // No click effect — probing the bag reveals nothing new.
+  const { events, emit } = collectEvents();
+
+  const result = await nikeAdapter.confirmAddToCart(page, emit, null);
+
+  assert.equal(result.success, false);
+  assert.ok(result.signals.includes('nike_add_to_bag_unconfirmed'));
+  assert.ok(result.signals.includes('checkout_text_only'));
+  assert.ok(events.some((e) => e.step === 'nike.cart.confirm.unconfirmed'));
+});
+
+test('nikeAdapter.confirmAddToCart still returns nike_add_to_bag_error_modal when modal appears', async () => {
+  const page = new FakePage(PRODUCT_URL);
+  // Even with a bag drawer "open", the error modal must short-circuit.
+  page.setSelectorVisible('[role="dialog"]:has-text("Bag")', true);
+  page.modal = {
+    text: 'Sorry, we were unable to add this item to your bag.',
+    title: 'Unable to add',
+    buttons: ['OK'],
+  };
+  const { events, emit } = collectEvents();
+
+  const result = await nikeAdapter.confirmAddToCart(page, emit, null);
+
+  assert.equal(result.success, false);
+  assert.ok(result.signals.includes('nike_add_to_bag_error_modal'));
+  assert.ok(events.some((e) => e.step === 'nike.cart.confirm.error_modal'));
+  // Probe must NOT have run — the modal path returns first.
+  assert.ok(!events.some((e) => e.step === 'nike.cart.probe.start'));
+});

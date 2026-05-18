@@ -89,6 +89,15 @@ const NIKE_CART_LINE_ITEM: readonly string[] = [
   '[class*="item-card" i]:has-text("Size")',
 ];
 
+/** Header bag/cart entry points used by the active probe (Change 1). */
+const NIKE_BAG_LINK: readonly string[] = [
+  'a[href$="/cart"]',
+  'a[href*="/cart"][aria-label*="bag" i]',
+  'a[href*="/cart"][aria-label*="cart" i]',
+  'button[aria-label*="bag" i]',
+  '[data-testid="bag-link"]',
+];
+
 /** Bot-wall / throttle markers Nike serves under load or to automation. */
 const NIKE_BLOCKED_MARKERS: readonly string[] = [
   'text=/Access Denied/i',
@@ -517,23 +526,189 @@ async function nikeConfirmAddToCart(
     await new Promise((r) => setTimeout(r, 200));
   }
 
-  // No strong signal. Capture diagnostics and report the precise state.
+  // ----------------------------------------------------------------------
+  // Active probe (Change 1). The passive 4s poll found no strong signal —
+  // Nike frequently does not auto-open the bag drawer. Open the bag via the
+  // header link ONLY (never checkout/submit) and re-check for real content.
+  // A failed probe is never fatal; it just doesn't help.
+  // ----------------------------------------------------------------------
+  let probeRan = false;
+  let probeReason = 'skipped';
+
+  try {
+    probeRan = true;
+    emit(
+      ev('nike.cart.probe.start', 'Passive poll inconclusive — actively probing the Nike bag.', 'info', {
+        reason: sawCheckoutText ? 'checkout_text_only' : 'no_signal',
+        sawDrawer,
+      }),
+    );
+
+    const bagLink = await firstVisibleIn(page, NIKE_BAG_LINK);
+    if (!bagLink) {
+      probeReason = 'skipped';
+      emit(
+        ev('nike.cart.probe.no_bag_link', 'No visible Nike bag/cart link to probe.', 'warn', {
+          url: page.url(),
+        }),
+      );
+    } else {
+      const clicked = await trackedLocatorClick(page, bagLink.locator, {
+        label: 'nike-probe-bag-link',
+        purpose: 'probe_bag',
+        selector: bagLink.selector,
+        timeout: 5_000,
+      })
+        .then(() => true)
+        .catch(() => false);
+
+      if (clicked) {
+        emit(
+          ev('nike.cart.probe.bag_link_clicked', 'Opened the Nike bag via the header link.', 'info', {
+            selector: bagLink.selector,
+          }),
+        );
+      } else {
+        emit(
+          ev('nike.cart.probe.bag_link_click_failed', 'Failed to click the Nike bag link.', 'warn', {
+            selector: bagLink.selector,
+          }),
+        );
+      }
+
+      // Bounded race: a /cart URL OR a bag scope becoming visible, else
+      // timeout. The URL is polled (not page.waitForURL) so the wait stays
+      // bounded and does not depend on a navigation event firing.
+      const raceDeadline = Date.now() + 3_000;
+      let raced = false;
+      while (Date.now() < raceDeadline) {
+        if (page.url().includes('/cart')) {
+          probeReason = 'cart_url';
+          emit(
+            ev('nike.cart.probe.cart_url', 'Probe landed on a Nike /cart URL.', 'info', {
+              url: page.url(),
+            }),
+          );
+          raced = true;
+          break;
+        }
+        const openedScope = await firstVisibleIn(page, NIKE_BAG_SCOPES);
+        if (openedScope) {
+          probeReason = 'drawer_opened';
+          emit(
+            ev('nike.cart.probe.drawer_opened', 'Probe opened a Nike bag drawer/scope.', 'info', {
+              scope: openedScope.selector,
+            }),
+          );
+          raced = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      if (!raced) {
+        probeReason = 'timeout';
+        emit(
+          ev('nike.cart.probe.timeout', 'Probe saw no /cart URL or bag scope within 3s.', 'warn', {
+            url: page.url(),
+          }),
+        );
+      }
+    }
+
+    // Post-probe checks, in order. First hit wins.
+
+    // (a) Empty bag — definitive failure (don't proceed to checkout).
+    const empty = await firstVisibleIn(page, NIKE_CART_EMPTY);
+    if (empty) {
+      emit(
+        ev(
+          'nike.cart.probe.empty',
+          'Nike bag is empty after probe — add-to-bag did not persist.',
+          'error',
+          { selector: empty.selector, url: page.url() },
+        ),
+      );
+      return { success: false, signals: ['nike_add_to_bag_empty_after_probe'] };
+    }
+
+    // (b) Drawer with real content.
+    const probedDrawer = await firstVisibleIn(page, NIKE_BAG_SCOPES);
+    if (probedDrawer) {
+      const content = await firstVisibleIn(probedDrawer.locator, NIKE_DRAWER_CONTENT);
+      if (content) {
+        emit(
+          ev(
+            'nike.cart.probe.drawer_item_found',
+            'Probe found a real line item in the Nike bag drawer.',
+            'info',
+            { scope: probedDrawer.selector, selector: content.selector },
+          ),
+        );
+        return { success: true, signals: ['nike_probed_drawer_item'] };
+      }
+    }
+
+    // (c) Page-level cart line item.
+    const probedLine = await firstVisibleIn(page, NIKE_CART_LINE_ITEM);
+    if (probedLine) {
+      emit(
+        ev('nike.cart.probe.line_item_found', 'Probe found a Nike cart line item.', 'info', {
+          selector: probedLine.selector,
+        }),
+      );
+      return { success: true, signals: ['nike_probed_cart_line'] };
+    }
+
+    // (d) Bag-count delta.
+    const probedCount = await nikeReadCartCount(page).catch(() => null);
+    if (probedCount !== null && probedCount > before) {
+      emit(
+        ev('nike.cart.probe.bag_count', 'Nike bag count increased after probe.', 'info', {
+          before,
+          after: probedCount,
+        }),
+      );
+      return { success: true, signals: ['nike_probed_bag_count'] };
+    }
+  } catch (err) {
+    emit(
+      ev('nike.cart.probe.error', 'Nike bag probe threw — treating as inconclusive.', 'warn', {
+        message: String(err),
+      }),
+    );
+  }
+
+  // No strong signal after polling AND probe. Capture diagnostics and report
+  // the precise terminal state (Change 2).
   if (sawCheckoutText || sawDrawer) {
     await captureNikeConfirmDebug(page, emit, 'checkout_text_only', before);
     emit(
       ev(
-        'nike.cart.confirm.checkout_text_only',
-        'Nike shows checkout text but no item-in-bag signal — add-to-bag uncertain.',
+        'nike.cart.confirm.unconfirmed',
+        'Nike add-to-bag could not be confirmed after polling + probe.',
         'warn',
-        { url, signal: 'checkout_text_only', sawDrawer },
+        { url, signal: 'nike_add_to_bag_unconfirmed', sawDrawer, probeRan, probeReason },
       ),
     );
-    return { success: false, signals: ['checkout_text_only'] };
+    return {
+      success: false,
+      // `checkout_text_only` retained as a secondary signal only when that
+      // condition actually held — preserves backward-compat for consumers
+      // matching on it.
+      signals: sawCheckoutText
+        ? ['nike_add_to_bag_unconfirmed', 'checkout_text_only']
+        : ['nike_add_to_bag_unconfirmed'],
+    };
   }
 
   await captureNikeConfirmDebug(page, emit, 'no_signal', before);
-  emit(ev('nike.cart.confirm.failed', 'No Nike add-to-bag success signal detected.', 'error'));
-  return { success: false, signals: [] };
+  emit(
+    ev('nike.cart.confirm.failed', 'No Nike add-to-bag success signal detected.', 'error', {
+      probeRan,
+      probeReason,
+    }),
+  );
+  return { success: false, signals: ['nike_add_to_bag_unconfirmed'] };
 }
 
 async function nikeEnterCheckout(
