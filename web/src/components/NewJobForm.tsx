@@ -58,6 +58,14 @@ export function NewJobForm({ onCreated }: Props) {
         productUrl: form.productUrl.trim() || undefined,
         quantity: Number(form.quantity) || 1,
         target: form.target,
+        // Defaults for the restored advanced schema. The richer UI controls
+        // (variant/payment/keywords) are wired up in the dashboard restore step.
+        variantMode: 'auto_available',
+        paymentMode: 'none',
+        completeCheckout: false,
+        liveView: false,
+        visibleBrowser: false,
+        captureArtifacts: true,
         note: form.note.trim() || undefined,
         contact: {
           email: form.email.trim(),

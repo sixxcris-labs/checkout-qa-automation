@@ -48,15 +48,42 @@ export function isTerminal(status: JobStatus): boolean {
 }
 
 /**
- * How far the worker should go.
+ * How far the worker should go when the checkout flow is not explicitly told
+ * to simulate the final payment step.
  *  - `reach_review`  : navigate to the final review page and stop. Job ends `success`.
  *  - `await_approval`: reach the review page and pause as `awaiting_approval` so a
- *                      human can optionally approve placing the (test) order.
+ *                      human can optionally review the final payment screen.
  *
- * There is intentionally no "place order automatically" target.
+ * Legacy `completeCheckout` is kept only for compatibility with older jobs.
+ * The worker no longer clicks the final payment button; instead the final
+ * payment screen is filled and held for review.
  */
 export const CHECKOUT_TARGETS = ['reach_review', 'await_approval'] as const;
 export type CheckoutTarget = (typeof CHECKOUT_TARGETS)[number];
+
+export const VARIANT_MODES = ['auto_available', 'override'] as const;
+export type VariantMode = (typeof VARIANT_MODES)[number];
+
+export const PAYMENT_MODES = ['none', 'test_simulation'] as const;
+export type PaymentMode = (typeof PAYMENT_MODES)[number];
+
+export const DEFAULT_TEST_PAYMENT_PROFILE = {
+  cardNumber: '4242424242424242',
+  nameOnCard: 'Bogus Gateway',
+  expMonth: '12',
+  expYear: '30',
+  cvv: '111',
+  testOnly: true,
+} as const;
+
+export function shouldSimulateFullCheckout(
+  input: Pick<CheckoutJobInput, 'paymentMode' | 'testPaymentProfile' | 'completeCheckout'>,
+): boolean {
+  return (
+    input.completeCheckout === true ||
+    (input.paymentMode === 'test_simulation' && input.testPaymentProfile?.testOnly === true)
+  );
+}
 
 /** A single step / event in a job's timeline. Append-only. */
 export interface JobEvent {
@@ -80,6 +107,12 @@ export interface JobArtifacts {
   screenshots: string[];
   /** Optional Playwright trace zip file name. */
   tracePath?: string;
+  /**
+   * Debug/event log file names (e.g. `debug.log`, `debug.jsonl`). Written
+   * line-by-line as the run progresses so failed or crashed jobs still have
+   * a partial trace of what the worker saw.
+   */
+  logs?: string[];
 }
 
 /** The full job record as stored in Postgres and returned by the API. */
@@ -133,12 +166,60 @@ export interface CheckoutJobInput {
   storeUrl: string;
   /** Optional explicit product URL if `storeUrl` is just the store root. */
   productUrl?: string;
+  /** Keywords used by the Shopify product resolver when productUrl is absent. */
+  keywords?: string[];
+  /** Optional scoring filters for the product resolver. */
+  productMatch?: {
+    include?: string[];
+    exclude?: string[];
+    preferredVendor?: string;
+    preferredTags?: string[];
+    minScore?: number;
+    maxCandidates?: number;
+  };
   /** Quantity to add to cart. */
   quantity: number;
+  /** Product variant behavior. Defaults to checkout with the default/available variant. */
+  variantMode: VariantMode;
+  /** Optional requested Shopify option values, e.g. { Size: "Large", Color: "Black" }. */
+  variantOptions?: Record<string, string>;
+  /** Payment behavior. Defaults to no payment-field simulation. */
+  paymentMode: PaymentMode;
+  /** Sandbox/test card details used only when paymentMode = test_simulation. */
+  testPaymentProfile?: {
+    cardNumber: string;
+    nameOnCard: string;
+    expMonth: string;
+    expYear: string;
+    cvv: string;
+    testOnly: true;
+  };
   /** Test contact / shipping info to fill into the checkout form. */
   contact: CheckoutContactInfo;
-  /** How far to go. Defaults to `reach_review`. */
+  /** How far to go. Defaults to `reach_review`. Kept for backwards compatibility. */
   target: CheckoutTarget;
+  /**
+   * Legacy compatibility flag. The worker no longer clicks the final payment
+   * button; it treats this flag the same as a simulated test-payment run.
+   */
+  completeCheckout?: boolean;
+  /**
+   * Legacy compatibility flag. The worker now runs jobs in visible Chromium by
+   * default regardless of this field.
+   */
+  liveView?: boolean;
+  /**
+   * Per-job toggle: when true, the worker launches a visible Chromium window
+   * for this job. WORKER_HEADLESS=true on the worker still wins unless
+   * WORKER_LIVE_VIEW_HEADED=true is also set — see worker config + the
+   * resolveHeadedDecision helper.
+   */
+  visibleBrowser?: boolean;
+  /**
+   * Legacy compatibility flag. The worker now captures screenshots + trace by
+   * default regardless of this field.
+   */
+  captureArtifacts?: boolean;
   /** Optional free-text note shown in the dashboard. */
   note?: string;
 }

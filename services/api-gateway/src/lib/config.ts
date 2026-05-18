@@ -2,10 +2,11 @@
  * Centralised, validated configuration for the API gateway.
  * Fails fast at boot if something required is missing or malformed.
  */
-import { config as loadEnv } from 'dotenv';
+import { loadRootEnv } from '@checkout-qa/shared/env';
 import { z } from 'zod';
 
-loadEnv();
+// Load the repo-root .env regardless of which workspace dir we run from.
+loadRootEnv();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'staging', 'production']).default('development'),

@@ -4,7 +4,7 @@
  */
 import { useCallback, useState } from 'react';
 import type { Job } from '@checkout-qa/shared';
-import { api } from './lib/api';
+import { api, API_BASE_URL } from './lib/api';
 import { usePolling } from './hooks/usePolling';
 import { NewJobForm } from './components/NewJobForm';
 import { JobList } from './components/JobList';
@@ -50,7 +50,7 @@ export function App() {
 
       {connError && (
         <div className="form-error">
-          Can't reach the API gateway at {import.meta.env.VITE_API_BASE_URL}. Make sure
+          Can't reach the API gateway at <code>{API_BASE_URL}</code>. Make sure
           the backend is running (<code>npm run dev</code>).
         </div>
       )}

@@ -12,6 +12,7 @@ test('valid checkout job request passes validation', () => {
     type: 'checkout_qa',
     input: {
       storeUrl: 'https://example-store.myshopify.com',
+      keywords: ['classic tee'],
       quantity: 1,
       target: 'reach_review',
       contact: {
@@ -38,6 +39,7 @@ test('checkout job request with bad email fails validation', () => {
     type: 'checkout_qa',
     input: {
       storeUrl: 'https://example-store.myshopify.com',
+      keywords: ['classic tee'],
       quantity: 1,
       contact: {
         email: 'not-an-email',

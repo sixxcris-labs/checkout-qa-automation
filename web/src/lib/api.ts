@@ -15,8 +15,31 @@ import type {
   ApiError,
 } from '@checkout-qa/shared';
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:4000';
+/**
+ * Resolved API base URL. Comes from VITE_API_BASE_URL in the repo-root .env
+ * (Vite envDir is pointed there). Falls back to the local gateway default.
+ * Exported so the UI can show the exact URL it is targeting.
+ */
+export const API_BASE_URL: string =
+  import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:4000';
+
 const API_KEY = import.meta.env.VITE_API_KEY ?? '';
+
+if (!import.meta.env.VITE_API_BASE_URL) {
+  console.warn(
+    '[api] VITE_API_BASE_URL is not set — falling back to %s. ' +
+      'Check the repo-root .env and restart `npm run dev`.',
+    API_BASE_URL,
+  );
+}
+if (!API_KEY) {
+  console.warn(
+    '[api] VITE_API_KEY is not set — requests will be rejected with 401. ' +
+      'Set VITE_API_KEY in the repo-root .env and restart `npm run dev`.',
+  );
+}
+
+const BASE_URL = API_BASE_URL;
 
 /** Error thrown for any non-2xx response, carrying the gateway's ApiError. */
 export class ApiClientError extends Error {

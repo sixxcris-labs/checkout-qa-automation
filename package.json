@@ -19,6 +19,8 @@
     "dev:orch": "npm run dev -w services/orchestrator-service",
     "dev:worker": "npm run dev -w services/worker-service",
     "dev:web": "npm run dev -w web",
+    "kill:ports": "powershell -ExecutionPolicy Bypass -File scripts/kill-dev-ports.ps1",
+    "dev:clean": "npm run kill:ports && npm run dev",
     "build": "npm run build -w packages/shared && npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",

@@ -1,10 +1,11 @@
 /**
  * Validated configuration for the orchestrator service. Fails fast at boot.
  */
-import { config as loadEnv } from 'dotenv';
+import { loadRootEnv } from '@checkout-qa/shared/env';
 import { z } from 'zod';
 
-loadEnv();
+// Load the repo-root .env regardless of which workspace dir we run from.
+loadRootEnv();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'staging', 'production']).default('development'),
