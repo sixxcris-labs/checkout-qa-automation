@@ -4,6 +4,7 @@
  */
 import type { Job } from '@checkout-qa/shared';
 import { StatusPill } from './StatusPill';
+import { calculateCheckoutReadinessScore } from '../lib/checkout-readiness';
 
 interface Props {
   jobs: Job[];
@@ -44,22 +45,35 @@ export function JobList({ jobs, selectedId, onSelect }: Props) {
         <div className="empty">No jobs yet. Start one from the form.</div>
       ) : (
         <div>
-          {jobs.map((job) => (
-            <div
-              key={job.jobId}
-              className={`job-row ${job.jobId === selectedId ? 'selected' : ''}`}
-              onClick={() => onSelect(job.jobId)}
-            >
-              <div>
-                <div className="job-id">{job.jobId.slice(0, 8)}</div>
-                <div className="job-store">{storeLabel(job)}</div>
+          {jobs.map((job) => {
+            const readiness =
+              job.type === 'checkout_qa' && job.events.length > 0
+                ? calculateCheckoutReadinessScore(job.events)
+                : null;
+            return (
+              <div
+                key={job.jobId}
+                className={`job-row ${job.jobId === selectedId ? 'selected' : ''}`}
+                onClick={() => onSelect(job.jobId)}
+              >
+                <div>
+                  <div className="job-id">{job.jobId.slice(0, 8)}</div>
+                  <div className="job-store">{storeLabel(job)}</div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+                    <StatusPill status={job.status} />
+                    {readiness && (
+                      <span className={`score-pill readiness-${readiness.level}`}>
+                        {readiness.score}
+                      </span>
+                    )}
+                  </div>
+                  <div className="job-time">{relativeTime(job.createdAt)}</div>
+                </div>
               </div>
-              <div style={{ textAlign: 'right' }}>
-                <StatusPill status={job.status} />
-                <div className="job-time">{relativeTime(job.createdAt)}</div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

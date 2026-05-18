@@ -4,7 +4,7 @@
  */
 import { useCallback, useState } from 'react';
 import type { Job } from '@checkout-qa/shared';
-import { api, API_BASE_URL } from './lib/api';
+import { api } from './lib/api';
 import { usePolling } from './hooks/usePolling';
 import { NewJobForm } from './components/NewJobForm';
 import { JobList } from './components/JobList';
@@ -29,8 +29,10 @@ export function App() {
     }
   }, []);
 
-  // Poll for the list. A 3s cadence is fine for the MVP — see usePolling.
-  usePolling(refresh, 3000);
+  // Poll the job list every second so the dashboard reflects state quickly
+  // while a job is running. Drops back to a lighter rhythm via usePolling if
+  // we ever wire SSE/websockets — see usePolling.
+  usePolling(refresh, 1000);
 
   return (
     <div className="app">
@@ -50,7 +52,7 @@ export function App() {
 
       {connError && (
         <div className="form-error">
-          Can't reach the API gateway at <code>{API_BASE_URL}</code>. Make sure
+          Can't reach the API gateway at {import.meta.env.VITE_API_BASE_URL}. Make sure
           the backend is running (<code>npm run dev</code>).
         </div>
       )}
