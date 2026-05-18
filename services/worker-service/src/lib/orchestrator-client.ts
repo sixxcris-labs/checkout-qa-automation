@@ -8,7 +8,6 @@
 import { request } from 'undici';
 import type { JobEvent, JobStatus, JobArtifacts, Job } from '@checkout-qa/shared';
 import { config } from './config.js';
-import { logger } from './logger.js';
 
 export interface WorkerUpdate {
   status: JobStatus;
@@ -30,17 +29,13 @@ export const orchestratorClient = {
       headers: {
         'content-type': 'application/json',
         'x-correlation-id': correlationId,
+        ...(config.INTERNAL_SERVICE_TOKEN ? { 'x-internal-service-token': config.INTERNAL_SERVICE_TOKEN } : {}),
       },
       body: JSON.stringify(update),
     });
     if (res.statusCode >= 400) {
       const text = await res.body.text();
-      logger.error(
-        { jobId, correlationId, status: res.statusCode, body: text },
-        'Failed to report worker update to orchestrator',
-      );
-      // Drain the body so the socket is reused.
-      return;
+      throw new Error(`Orchestrator update failed: ${res.statusCode} ${text}`);
     }
     await res.body.text();
   },
@@ -50,7 +45,10 @@ export const orchestratorClient = {
     const url = new URL(`/internal/jobs/${jobId}`, config.ORCHESTRATOR_URL);
     const res = await request(url, {
       method: 'GET',
-      headers: { 'x-correlation-id': correlationId },
+      headers: {
+        'x-correlation-id': correlationId,
+        ...(config.INTERNAL_SERVICE_TOKEN ? { 'x-internal-service-token': config.INTERNAL_SERVICE_TOKEN } : {}),
+      },
     });
     const text = await res.body.text();
     if (res.statusCode >= 400) return null;

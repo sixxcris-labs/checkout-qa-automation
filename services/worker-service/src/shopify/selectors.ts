@@ -16,12 +16,18 @@
 
 /** Storefront: the "add to cart" button on a product page. */
 export const ADD_TO_CART: string[] = [
-  'form[action*="/cart/add"] button[type="submit"]',
+  'button[data-testid="atb-button-floating"]',
   'button[name="add"]',
+  'form[action*="/cart/add"] button[type="submit"]',
+  'form[action*="/cart/add"] button',
   'button[data-add-to-cart]',
   '.product-form__submit',
   'button:has-text("Add to cart")',
+  'button:has-text("Add To Cart")',
   'button:has-text("Add to bag")',
+  'button:has-text("Add To Bag")',
+  'text=/Add to cart/i',
+  'text=/Add to bag/i',
 ];
 
 /** Storefront: the link/button that opens the cart. */
@@ -34,11 +40,75 @@ export const OPEN_CART: string[] = [
 
 /** Cart page: the button that proceeds to checkout. */
 export const PROCEED_TO_CHECKOUT: string[] = [
+  'a[href*="/checkout"]',
+  'a[href*="/checkouts/"]',
   'button[name="checkout"]',
   'input[name="checkout"]',
-  'a[href*="/checkouts/"]',
+  'button[type="submit"][name="checkout"]',
+  'form[action*="/cart"] button[name="checkout"]',
+  'form[action*="/checkout"] button',
   'button:has-text("Checkout")',
+  'button:has-text("Check out")',
+  'a:has-text("Checkout")',
   'a:has-text("Check out")',
+  'input[value*="Checkout"]',
+  'input[value*="Check out"]',
+  '[aria-label*="Checkout"]',
+  '[aria-label*="Check out"]',
+  'text=/^Checkout$/i',
+  'text=/^Check out$/i',
+];
+
+/**
+ * Cart drawer / mini-cart scopes. When searching for a checkout button, prefer
+ * to scope inside one of these so we don't accidentally click an unrelated
+ * navigation link elsewhere on the storefront.
+ */
+export const CART_DRAWER_SCOPES: string[] = [
+  '[role="dialog"]',
+  '[data-cart-drawer]',
+  '.cart-drawer',
+  '#CartDrawer',
+  '[class*="cart-drawer"]',
+  '[class*="drawer"]',
+  'aside',
+  'form[action*="/cart"]',
+];
+
+/** Storefront/cart: visible signals that a Shopify AJAX cart drawer opened. */
+export const CART_DRAWER: string[] = [
+  '[data-cart-drawer]',
+  '.cart-drawer',
+  '#CartDrawer',
+  '[class*="cart-drawer"]',
+  '[class*="drawer"]',
+  '[role="dialog"]',
+  'text=/Items In Your Cart/i',
+  'text=/Your cart/i',
+  'text=/Shopping cart/i',
+  'text=/Subtotal/i',
+];
+
+/** Storefront/cart: text markers that commonly appear after a cart mutation. */
+export const CART_SUCCESS_TEXT: string[] = [
+  'text=/Added to cart/i',
+  'text=/Items In Your Cart/i',
+  'text=/View cart/i',
+  'text=/Your cart/i',
+  'text=/Shopping cart/i',
+  'text=/Cart/i',
+  'text=/Checkout/i',
+  'text=/Check out/i',
+  'text=/Subtotal/i',
+];
+
+/** Storefront: cart count badges used to confirm AJAX cart updates. */
+export const CART_COUNT: string[] = [
+  '[data-cart-count]',
+  '.cart-count',
+  '.cart-count-bubble',
+  '[class*="cart-count"]',
+  '[aria-label*="cart" i]',
 ];
 
 /**
@@ -134,8 +204,42 @@ export const REVIEW_PAGE_MARKERS: string[] = [
  * verify the review page rendered correctly.
  */
 export const PLACE_ORDER_BUTTON: string[] = [
+  'button#checkout-pay-button',
+  'button[id*="checkout-pay" i]',
+  'button[data-testid="checkout-pay-button"]',
+  'button[type="submit"]:has-text("Pay now")',
+  'button[type="submit"]:has-text("Place order")',
+  'button[type="submit"]:has-text("Complete order")',
+  'button[type="submit"]:has-text("Complete purchase")',
   'button:has-text("Place order")',
   'button:has-text("Pay now")',
   'button:has-text("Complete order")',
-  'button#checkout-pay-button',
+  'button:has-text("Complete purchase")',
+  'button:has-text("Submit payment")',
+  'button:has-text("Submit order")',
+  'button:has-text("Buy now")',
+  'button:has-text("Pay $")',
+  'button:has-text("Pay £")',
+  'button:has-text("Pay €")',
+  'button[aria-label*="Pay" i][aria-label*="now" i]',
+  'button[aria-label*="Place order" i]',
+  'button[aria-label*="Complete order" i]',
+  'text=/^Pay now$/i',
+  'text=/^Place order$/i',
+  'text=/^Complete order$/i',
+];
+
+/**
+ * Markers that indicate the order confirmation / "thank you" page has rendered.
+ * Kept for legacy compatibility; the current worker stops before clicking the
+ * final payment button.
+ */
+export const ORDER_CONFIRMATION_MARKERS: string[] = [
+  'text=/thank you/i',
+  'text=/your order is confirmed/i',
+  'text=/order confirmed/i',
+  'text=/order #/i',
+  'text=/order number/i',
+  'text=/confirmation email/i',
+  '[data-checkout-thank-you]',
 ];
