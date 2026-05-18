@@ -35,6 +35,12 @@ Thumbs.db
 coverage/
 .nyc_output/
 
+# Claude Code local state / worktrees — never commit
+.claude/
+
+# Code-analysis snapshots
+repomix-output.xml
+
 # Misc
 *.pid
 *.seed

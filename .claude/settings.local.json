@@ -1,9 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "PowerShell(npm test 2>&1)",
-      "PowerShell(npm test -w services/api-gateway 2>&1)",
-      "PowerShell(try { $r = Invoke-WebRequest -Uri 'http://localhost:4000/healthz' -UseBasicParsing -TimeoutSec 3; \"HTTP $\\($r.StatusCode\\): $\\($r.Content\\)\" } catch { if \\($_.Exception.Response\\) { $sr = New-Object IO.StreamReader\\($_.Exception.Response.GetResponseStream\\(\\)\\); \"HTTP $\\([int]$_.Exception.Response.StatusCode\\): $\\($sr.ReadToEnd\\(\\)\\)\" } else { \"DOWN: $\\($_.Exception.Message\\)\" } })"
-    ]
-  }
-}
