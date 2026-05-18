@@ -74,31 +74,25 @@ const NIKE_CHECKOUT_BUTTON: readonly string[] = [
 
 /** Signals (searched INSIDE a bag scope) that prove a real line item. */
 const NIKE_BAG_ITEM_SIGNALS: readonly string[] = [
-  'img[alt]:not([alt=""])',
-  '[data-testid*="item" i]',
+  // [data-testid*="item" i] removed — too broad, matches non-cart elements.
+  '[data-testid*="cart-item" i]',
   '[data-testid*="line" i]',
   '[data-automation*="cart-item" i]',
   'text=/Size\\s/i',
   'text=/Qty/i',
-  'text=/Subtotal/i',
+  // img[alt] removed — matches product hero images, not line items.
+  // text=/Subtotal/i removed — present in empty-bag order summary.
 ];
 
-/** Bag-count badge selectors (disjoint from the Shopify CART_COUNT list). */
+/**
+ * Bag-count badge selectors.
+ * Nike stores the count in the aria-label of the bag link:
+ *   aria-label="Bag Items: 3"
+ * Parsed by nikeReadCartCount with /Bag Items:\s*(\d+)/i.
+ */
 const NIKE_BAG_COUNT: readonly string[] = [
-  // Link-based (older Nike nav).
-  'a[href*="/cart"][aria-label*="item" i]',
-  'a[href*="/cart"] [data-testid*="badge" i]',
-  // Button-based (modern Nike nav — bag icon opens mini-cart panel).
-  '[data-testid="checkout-nav-bag-button"]',
-  '[data-testid*="bag-count" i]',
-  '[data-testid*="cart-count" i]',
-  'button[aria-label*="item" i]',
-  'button[aria-label*="bag" i][aria-label*="item" i]',
-  '[aria-label*="cart" i][aria-label*="item" i]',
-  // Span / badge inside bag-link.
-  '[data-testid="bag-link"] span',
-  'button[aria-label*="bag" i] span',
-  '[aria-label*="item" i][aria-label*="bag" i]',
+  'a[href$="/cart"]',                             // aria-label="Bag Items: N"
+  'a[href*="/cart"][aria-label*="Bag Items" i]',  // belt-and-suspenders variant
 ];
 
 /** Empty-bag markers on `/cart`. */
@@ -124,11 +118,11 @@ const NIKE_CART_LINE_ITEM: readonly string[] = [
   '[data-testid*="bag-item" i]',
   '[data-automation-id*="cart-item" i]',
   '[data-automation-id*="bag-item" i]',
-  'li:has(a[href*="/t/"])',
   '[class*="item-card" i]:has-text("Size")',
   '[class*="cart-item" i]:has-text("Size")',
   '[class*="bag-item" i]:has-text("Size")',
-  '[class*="product-card" i]:has-text("Size")',
+  // li:has(a[href*="/t/"]) removed — also matches "You Might Also Like"
+  // recommendation rows on the /cart page.
 ];
 
 /** Header bag/cart entry points used by the active probe. */
@@ -161,6 +155,8 @@ const NIKE_BLOCKED_MARKERS: readonly string[] = [
   'text=/Pardon Our Interruption/i',
   'text=/are you a human/i',
   'text=/Request unsuccessful/i',
+  'text=/Too Many Requests/i',   // 429 page text
+  'text=/Service Unavailable/i', // 503 under load
 ];
 
 /** Explicit "the item went in the bag" confirmation toast/heading. */
@@ -201,14 +197,16 @@ const NIKE_DRAWER_SIZE: readonly string[] = [
 
 /**
  * Anything inside a visible drawer that proves a real line item (not just
- * header checkout chrome): item rows, product title, selected size, or a
- * scoped checkout button.
+ * header checkout chrome): item rows, product title, or selected size.
+ *
+ * NIKE_CHECKOUT_BUTTON intentionally excluded — Nike renders a "Checkout"
+ * button inside the bag drawer even when the bag is empty. It is not proof
+ * of a line item and was causing false-positive confirmations.
  */
-const NIKE_DRAWER_CONTENT: readonly string[] = [
+export const NIKE_DRAWER_CONTENT: readonly string[] = [
   ...NIKE_BAG_ITEM_SIGNALS,
   ...NIKE_DRAWER_PRODUCT,
   ...NIKE_DRAWER_SIZE,
-  ...NIKE_CHECKOUT_BUTTON,
 ];
 
 /* ---- Self-contained helpers -------------------------------------------- */
@@ -309,7 +307,8 @@ export function isNikeStore(url: string): boolean {
   }
 }
 
-async function nikeReadCartCount(page: Page): Promise<number | null> {
+// Exported so unit tests can verify the aria-label parsing directly.
+export async function nikeReadCartCount(page: Page): Promise<number | null> {
   for (const selector of NIKE_BAG_COUNT) {
     const handle = page.locator(selector).first();
     const attached = await handle
@@ -317,11 +316,10 @@ async function nikeReadCartCount(page: Page): Promise<number | null> {
       .then(() => true)
       .catch(() => false);
     if (!attached) continue;
-    const text =
-      (await handle.textContent({ timeout: 250 }).catch(() => null)) ??
-      (await handle.getAttribute('aria-label').catch(() => null));
-    const match = text?.match(/\d+/);
-    if (match) return Number.parseInt(match[0], 10);
+    // Nike stores bag count in aria-label="Bag Items: N", not in a child span.
+    const ariaLabel = await handle.getAttribute('aria-label').catch(() => null);
+    const match = ariaLabel?.match(/Bag Items:\s*(\d+)/i);
+    if (match) return Number.parseInt(match[1] as string, 10);
   }
   return null;
 }
@@ -395,7 +393,7 @@ async function listVisibleSelectors(
   return hits;
 }
 
-/** Raw bag-count text (e.g. "1", "1 item") for diagnostics. */
+/** Raw bag-count aria-label (e.g. "Bag Items: 1") for diagnostics. */
 async function nikeReadBagCountText(page: Page): Promise<string | null> {
   for (const selector of NIKE_BAG_COUNT) {
     const handle = page.locator(selector).first();
@@ -404,10 +402,8 @@ async function nikeReadBagCountText(page: Page): Promise<string | null> {
       .then(() => true)
       .catch(() => false);
     if (!attached) continue;
-    const text =
-      (await handle.textContent({ timeout: 250 }).catch(() => null)) ??
-      (await handle.getAttribute('aria-label').catch(() => null));
-    if (text && /\d/.test(text)) return text.trim();
+    const ariaLabel = await handle.getAttribute('aria-label').catch(() => null);
+    if (ariaLabel && /Bag Items:/i.test(ariaLabel)) return ariaLabel.trim();
   }
   return null;
 }
@@ -503,6 +499,30 @@ async function nikeConfirmAddToCart(
       }),
     );
     return { success: false, signals: ['blocked'] };
+  }
+
+  // 429 rate-limit check: Nike's cart API silently returns 429 without
+  // rendering visible page text. Check page title / body text as a last
+  // resort — this catches cases where Nike surfaces the 429 as a page.
+  // Wrapped in try/catch so unit-test FakePage (no evaluate()) is unaffected.
+  let has429 = false;
+  try {
+    has429 = await page.evaluate(() =>
+      document.title.includes('429') ||
+      document.title.toLowerCase().includes('too many') ||
+      (document.body?.innerText ?? '').includes('Too Many Requests'),
+    );
+  } catch {
+    // evaluate not available (unit-test FakePage) or evaluation failed.
+  }
+
+  if (has429) {
+    emit(
+      ev('nike.cart.confirm.rate_limited', 'Nike returned 429 — cart API rate-limited.', 'error', {
+        url: page.url(),
+      }),
+    );
+    return { success: false, signals: ['nike_rate_limited'] };
   }
 
   const url = page.url();

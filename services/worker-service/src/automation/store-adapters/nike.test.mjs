@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { nikeAdapter, isNikeStore } from '../../../dist/automation/store-adapters/nike.js';
+import {
+  nikeAdapter,
+  isNikeStore,
+  nikeReadCartCount,
+  NIKE_DRAWER_CONTENT,
+} from '../../../dist/automation/store-adapters/nike.js';
 
 /**
  * Mirrors the FakePage/FakeLocator/collectEvents style of
@@ -130,7 +135,8 @@ const PRODUCT_URL = 'https://www.nike.com/t/air-zoom-pegasus/ABC123-001';
 const SEL = {
   checkoutText: 'text=/Checkout/i',
   bagLink: 'a[href$="/cart"]',
-  bagCount: 'a[href*="/cart"][aria-label*="item" i]',
+  // Nike stores the bag count in aria-label="Bag Items: N" on a[href$="/cart"].
+  bagCount: 'a[href$="/cart"]',
   cartLineItem: '[data-testid*="cart-item" i]',
   cartEmpty: 'text=/There are no items in your bag/i',
   subtotalDash: 'text=/Subtotal\\s*[—–]\\s*$/i',
@@ -145,7 +151,9 @@ test('isNikeStore matches nike.com hosts', () => {
 
 test('nikeAdapter.confirmAddToCart returns success on bag count delta', async () => {
   const page = new FakePage(PRODUCT_URL);
-  page.setSelectorVisible(SEL.bagCount, true, '1');
+  // Nike stores count in aria-label="Bag Items: N" on a[href$="/cart"].
+  page.setSelectorVisible(SEL.bagCount, true);
+  page.attrs.set(`${SEL.bagCount}@@aria-label`, 'Bag Items: 1');
   const { events, emit } = collectEvents();
 
   const result = await nikeAdapter.confirmAddToCart(page, emit, 0);
@@ -253,4 +261,53 @@ test('nikeAdapter.confirmAddToCart restores the product URL after a probe that n
   // Non-destructive: page returned to the product URL for adaptive retry.
   assert.ok(events.some((e) => e.step === 'nike.cart.probe.restore_url'));
   assert.equal(page.url(), PRODUCT_URL);
+});
+
+// ─── nikeReadCartCount ─────────────────────────────────────────────────────
+
+test('nikeReadCartCount returns count from aria-label "Bag Items: 3"', async () => {
+  const page = new FakePage(PRODUCT_URL);
+  page.setSelectorVisible('a[href$="/cart"]', true);
+  page.attrs.set('a[href$="/cart"]@@aria-label', 'Bag Items: 3');
+
+  const count = await nikeReadCartCount(page);
+
+  assert.equal(count, 3);
+});
+
+test('nikeReadCartCount returns 0 for aria-label "Bag Items: 0" (not null)', async () => {
+  const page = new FakePage(PRODUCT_URL);
+  page.setSelectorVisible('a[href$="/cart"]', true);
+  page.attrs.set('a[href$="/cart"]@@aria-label', 'Bag Items: 0');
+
+  const count = await nikeReadCartCount(page);
+
+  // 0 is a valid read — the bag was seen and is empty. Must not return null.
+  assert.equal(count, 0);
+});
+
+// ─── NIKE_DRAWER_CONTENT structure ────────────────────────────────────────
+
+test('NIKE_DRAWER_CONTENT does not include Checkout button selectors', () => {
+  const hasCheckout = NIKE_DRAWER_CONTENT.some((s) =>
+    s.toLowerCase().includes('checkout'),
+  );
+  assert.equal(hasCheckout, false,
+    'Checkout button is visible in Nike\'s empty bag drawer and must not signal a line item',
+  );
+});
+
+test('nikeAdapter.confirmAddToCart returns failure when drawer shows only Checkout button', async () => {
+  const page = new FakePage(PRODUCT_URL);
+  // Simulate Nike bag drawer open with only a Checkout button — no line items.
+  page.setSelectorVisible('[role="dialog"]:has-text("Bag")', true);
+  page.setSelectorVisible('button:has-text("Checkout")', true);
+  const { events, emit } = collectEvents();
+
+  const result = await nikeAdapter.confirmAddToCart(page, emit, null);
+
+  // Must NOT succeed just because the Checkout button is visible in the drawer.
+  assert.equal(result.success, false);
+  assert.ok(!result.signals.includes('nike_drawer_item'));
+  assert.ok(!result.signals.includes('nike_probed_drawer_item'));
 });
